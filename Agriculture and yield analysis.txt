@@ -1,0 +1,107 @@
+-- Create S3 storage integration for Power BI project
+CREATE OR REPLACE STORAGE INTEGRATION PBI_INTEGRATION_1
+  TYPE = EXTERNAL_STAGE
+  STORAGE_PROVIDER = 'S3'
+  ENABLED = TRUE
+  STORAGE_AWS_ROLE_ARN = 'arn:aws:iam::998244282675:role/powerbi.role'
+  STORAGE_ALLOWED_LOCATIONS = ('s3://amzn-s3-powerbi-project/')
+  COMMENT = 'Power BI S3 integration';
+
+DESC INTEGRATION PBI_INTEGRATION_1;
+
+-- Create database and schema
+CREATE OR REPLACE DATABASE PowerBI_1;
+CREATE OR REPLACE SCHEMA PowerBI_1.PBI_Data;
+
+USE DATABASE PowerBI_1;
+USE SCHEMA PBI_Data;
+
+-- Create warehouse
+CREATE OR REPLACE WAREHOUSE PBI_WH
+  WAREHOUSE_SIZE = 'SMALL'
+  AUTO_SUSPEND = 300
+  AUTO_RESUME = TRUE
+  INITIALLY_SUSPENDED = TRUE;
+
+USE WAREHOUSE PBI_WH;
+
+-- Create target table
+CREATE OR REPLACE TABLE PBI_Dataset (
+  Year INT,
+  Location STRING,
+  Area INT,
+  Rainfall FLOAT,
+  Temperature FLOAT,
+  Soil_Type STRING,
+  Irrigation STRING,
+  Yields INT,
+  Humidity FLOAT,
+  Crops STRING,
+  Price INT,
+  Season STRING
+);
+
+-- Create external stage from S3
+CREATE OR REPLACE STAGE PBI_STAGE
+  URL = 's3://amzn-s3-powerbi-project/'
+  STORAGE_INTEGRATION = PBI_INTEGRATION_1;
+
+DESC STAGE PBI_STAGE;
+LIST @PBI_STAGE;
+
+-- Load data from S3 into Snowflake
+COPY INTO PBI_Dataset
+FROM @PBI_STAGE
+FILE_FORMAT = (
+  TYPE = CSV
+  FIELD_DELIMITER = ','
+  SKIP_HEADER = 1
+)
+ON_ERROR = 'CONTINUE';
+
+-- Create working table for transformations
+CREATE OR REPLACE TABLE agriculture AS
+SELECT * FROM PBI_Dataset;
+
+-- Apply transformations
+UPDATE agriculture
+SET Rainfall = Rainfall * 1.1;
+
+UPDATE agriculture
+SET Area = Area * 0.9;
+
+-- Add year grouping
+ALTER TABLE agriculture ADD Year_Group STRING;
+
+UPDATE agriculture
+SET Year_Group =
+  CASE
+    WHEN Year BETWEEN 2004 AND 2009 THEN 'Y1'
+    WHEN Year BETWEEN 2010 AND 2015 THEN 'Y2'
+    WHEN Year BETWEEN 2016 AND 2019 THEN 'Y3'
+  END;
+
+-- Add rainfall grouping
+ALTER TABLE agriculture ADD Rainfall_Group STRING;
+
+UPDATE agriculture
+SET Rainfall_Group =
+  CASE
+    WHEN Rainfall < 1500 THEN 'Low'
+    WHEN Rainfall < 3000 THEN 'Medium'
+    ELSE 'High'
+  END;
+
+-- Validation queries
+SELECT * FROM agriculture;
+
+SELECT
+  Rainfall_Group,
+  COUNT(*) AS Record_Count
+FROM agriculture
+GROUP BY Rainfall_Group;
+
+SELECT
+  MIN(Rainfall) AS Min_Rainfall,
+  MAX(Rainfall) AS Max_Rainfall
+FROM agriculture;
